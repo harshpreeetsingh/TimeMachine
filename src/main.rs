@@ -16,7 +16,12 @@ fn save(c: &Connection, p: &str) -> Result<i64> {
         m.is_file() && m.len() <= 16 << 20,
         "expected a regular file up to 16 MiB"
     );
-    let data = fs::read(p)?;
+    use std::io::Read;
+    let mut data = Vec::new();
+    fs::File::open(p)?
+        .take((16 << 20) + 1)
+        .read_to_end(&mut data)?;
+    ensure!(data.len() <= 16 << 20, "file grew past size limit");
     c.execute(
         "INSERT INTO versions(path,data) VALUES(?,?)",
         params![p, data],
@@ -30,6 +35,7 @@ fn restore(c: &Connection, p: &str, id: i64) -> Result<()> {
         |r| r.get(0),
     )?;
     let mut t = tempfile::NamedTempFile::new_in(Path::new(p).parent().unwrap())?;
+    ensure!(!Path::new(p).is_symlink(), "refusing to replace a symlink");
     if Path::new(p).try_exists()? {
         println!("Recovery point #{}", save(c, p)?);
         t.as_file()
@@ -105,5 +111,22 @@ fn undo_twice() -> Result<()> {
     restore(&c, p, 2)?;
     assert_eq!(fs::read(p)?, b"B");
     assert!(restore(&c, "wrong", 1).is_err());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn preserve_dangling_link() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let f = dir.path().join("link");
+    let p = f.to_str().unwrap();
+    let db = Connection::open_in_memory()?;
+    init(&db)?;
+    fs::write(p, "one")?;
+    save(&db, p)?;
+    fs::remove_file(p)?;
+    std::os::unix::fs::symlink("missing", p)?;
+    assert!(restore(&db, p, 1).is_err());
+    assert!(f.is_symlink());
     Ok(())
 }
