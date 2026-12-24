@@ -51,7 +51,21 @@ fn init(c: &Connection) -> Result<()> {
     Ok(())
 }
 fn run(a: &[String]) -> Result<()> {
-    ensure!(a.len() >= 2, "pass a command and path");
+    ensure!(
+        matches!(
+            (a.first().map(String::as_str), a.len()),
+            (Some("save" | "history"), 2) | (Some("restore"), 3)
+        ),
+        "see --help"
+    );
+    // Path::file_name normalizes trailing separators and /., even on a regular file.
+    ensure!(
+        !matches!(
+            a[1].rsplit(std::path::is_separator).next(),
+            Some("" | "." | "..")
+        ),
+        "expected a file path"
+    );
     let f = Path::new(&a[1]);
     let parent = f.parent().unwrap_or(Path::new("."));
     let path = if parent.as_os_str().is_empty() {
